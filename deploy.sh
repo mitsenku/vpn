@@ -114,22 +114,24 @@ mkdir -p "${SCRIPT_DIR}/config" "${SCRIPT_DIR}/xray"
 
 ENV_FILE="${SCRIPT_DIR}/.env"
 if [ ! -f "$ENV_FILE" ]; then
-    DEFAULT_PASS=$(tr -dc 'A-Za-z0-9!@#%^&*' </dev/urandom 2>/dev/null | head -c 14 || echo "Admin_${RANDOM}_Vpn")
+    DEFAULT_PASS=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 14 || echo "Admin${RANDOM}Vpn")
     cat > "$ENV_FILE" << EOF
-WG_HOST=${PUBLIC_IP}
-PASSWORD=${DEFAULT_PASS}
-PORT=51821
-WG_PORT=51820
-WG_DEFAULT_DNS=1.1.1.1,8.8.8.8
-WG_DEFAULT_ADDRESS=10.8.0.x
-WG_ALLOWED_IPS=0.0.0.0/0, ::/0
-WG_PERSISTENT_KEEPALIVE=25
-WG_MTU=1420
+WG_HOST="${PUBLIC_IP}"
+PASSWORD="${DEFAULT_PASS}"
+PORT="51821"
+WG_PORT="51820"
+WG_DEFAULT_DNS="1.1.1.1,8.8.8.8"
+WG_DEFAULT_ADDRESS="10.8.0.x"
+WG_ALLOWED_IPS="0.0.0.0/0, ::/0"
+WG_PERSISTENT_KEEPALIVE="25"
+WG_MTU="1420"
 EOF
     echo -e "${GREEN}  ✓ Created .env file.${NC}"
 else
+    # Auto-repair unquoted WG_ALLOWED_IPS or other fields from older versions
+    sed -i 's/^WG_ALLOWED_IPS=0\.0\.0\.0\/0, ::\/0/WG_ALLOWED_IPS="0.0.0.0\/0, ::\/0"/' "$ENV_FILE" 2>/dev/null || true
     if grep -q "127.0.0.1" "$ENV_FILE" || grep -q "YOUR_VPS_PUBLIC_IP" "$ENV_FILE"; then
-        sed -i "s/WG_HOST=.*/WG_HOST=${PUBLIC_IP}/" "$ENV_FILE"
+        sed -i "s/WG_HOST=.*/WG_HOST=\"${PUBLIC_IP}\"/" "$ENV_FILE"
     fi
     echo -e "${GREEN}  ✓ Updated existing .env configuration.${NC}"
 fi
@@ -166,8 +168,11 @@ if [ ! -f "$XRAY_CONF" ]; then
 EOF
 fi
 
-# shellcheck disable=SC1090
-source "$ENV_FILE"
+# Extract parameters safely from .env
+PASSWORD=$(grep -E '^PASSWORD=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "admin123")
+PORT=$(grep -E '^PORT=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "51821")
+WG_PORT=$(grep -E '^WG_PORT=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "51820")
+WG_DEFAULT_DNS=$(grep -E '^WG_DEFAULT_DNS=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "1.1.1.1,8.8.8.8")
 
 # ── 8. Start Docker Containers ────────────────────────────────────────
 echo -e "${YELLOW}[6/7] Pulling and launching VPN containers...${NC}"
