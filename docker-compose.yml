@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     environment:
       - WG_HOST=${WG_HOST:-YOUR_VPS_PUBLIC_IP}
-      - PASSWORD=${PASSWORD:-admin123}
+      - PASSWORD_HASH=${PASSWORD_HASH}
       - PORT=51821
       - WG_PORT=51820
       - WG_DEFAULT_ADDRESS=10.8.0.x

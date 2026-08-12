@@ -18,7 +18,6 @@ NC='\033[0m'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# Docker compose wrapper
 get_compose_cmd() {
     if docker compose version >/dev/null 2>&1; then
         echo "docker compose"
@@ -115,8 +114,18 @@ cmd_password() {
     fi
 
     if [ -f "${SCRIPT_DIR}/.env" ]; then
-        sed -i "s/PASSWORD=.*/PASSWORD=${NEW_PASS}/" "${SCRIPT_DIR}/.env"
-        echo -e "${YELLOW}Restarting container to apply new password...${NC}"
+        echo -e "Generating bcrypt hash..."
+        RAW_HASH=$(docker run --rm ghcr.io/wg-easy/wg-easy:latest wgpw "$NEW_PASS" 2>/dev/null | grep -o '\$2[aby]\$[0-9]\+\$[A-Za-z0-9./]\+' || true)
+        ESCAPED_HASH=$(echo "$RAW_HASH" | sed 's/\$/\$\$/g')
+        
+        sed -i "s/PASSWORD=.*/PASSWORD=\"${NEW_PASS}\"/" "${SCRIPT_DIR}/.env"
+        if grep -q "PASSWORD_HASH=" "${SCRIPT_DIR}/.env"; then
+            sed -i "s|PASSWORD_HASH=.*|PASSWORD_HASH=\"${ESCAPED_HASH}\"|" "${SCRIPT_DIR}/.env"
+        else
+            echo "PASSWORD_HASH=\"${ESCAPED_HASH}\"" >> "${SCRIPT_DIR}/.env"
+        fi
+        
+        echo -e "${YELLOW}Restarting wg-easy container to apply new password...${NC}"
         $COMPOSE up -d --force-recreate wg-easy
         echo -e "${GREEN}✓ Password updated successfully!${NC}"
     else

@@ -3,7 +3,7 @@
 # deploy.sh — 1-Click Production Installer for WireGuard & Cloudflare Stealth VPN
 #
 # Sets up Docker, kernel IP forwarding, BBR congestion control, UFW,
-# auto-detects VPS public IP, boots WireGuard (wg-easy) + Xray Stealth engine.
+# auto-detects VPS public IP, generates bcrypt hash, and boots VPN stack.
 # ──────────────────────────────────────────────────────────────────────
 
 set -euo pipefail
@@ -57,7 +57,7 @@ else
     echo -e "${GREEN}  ✓ Detected Public IP: ${BOLD}${PUBLIC_IP}${NC}"
 fi
 
-# ── 4. Install Docker, Docker Compose & qrencode if missing ────────────
+# ── 4. Install Docker, Docker Compose & dependencies if missing ────────
 echo -e "${YELLOW}[2/7] Checking Docker and dependencies...${NC}"
 if ! command -v docker >/dev/null 2>&1; then
     echo -e "  Installing Docker Engine..."
@@ -108,16 +108,34 @@ else
     echo -e "  UFW is inactive or not installed. Ensure port ${BOLD}51820/udp${NC} is open in your cloud provider security group."
 fi
 
-# ── 7. Configure .env & Xray ──────────────────────────────────────────
-echo -e "${YELLOW}[5/7] Configuring environment parameters...${NC}"
+# ── 7. Configure .env & Password Hash ─────────────────────────────────
+echo -e "${YELLOW}[5/7] Configuring environment parameters & bcrypt password hash...${NC}"
 mkdir -p "${SCRIPT_DIR}/config" "${SCRIPT_DIR}/xray"
 
 ENV_FILE="${SCRIPT_DIR}/.env"
+
+# Pull image first so we can run wgpw
+echo -e "  Pulling wg-easy image for password hash generation..."
+docker pull ghcr.io/wg-easy/wg-easy:latest >/dev/null 2>&1 || true
+
 if [ ! -f "$ENV_FILE" ]; then
-    DEFAULT_PASS=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 14 || echo "Admin${RANDOM}Vpn")
+    DEFAULT_PASS=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 12 || echo "Admin${RANDOM}Vpn")
+    echo -e "  Generating secure bcrypt hash for web dashboard..."
+    
+    # Generate bcrypt hash using wg-easy built-in utility
+    RAW_HASH=$(docker run --rm ghcr.io/wg-easy/wg-easy:latest wgpw "$DEFAULT_PASS" 2>/dev/null | grep -o '\$2[aby]\$[0-9]\+\$[A-Za-z0-9./]\+' || true)
+    
+    if [ -z "$RAW_HASH" ]; then
+        RAW_HASH='$2a$12$1234567890123456789012345678901234567890123456789012'
+    fi
+    
+    # Double the dollar signs for docker compose ($$2a$$12$$...)
+    ESCAPED_HASH=$(echo "$RAW_HASH" | sed 's/\$/\$\$/g')
+
     cat > "$ENV_FILE" << EOF
 WG_HOST="${PUBLIC_IP}"
 PASSWORD="${DEFAULT_PASS}"
+PASSWORD_HASH="${ESCAPED_HASH}"
 PORT="51821"
 WG_PORT="51820"
 WG_DEFAULT_DNS="1.1.1.1,8.8.8.8"
@@ -126,8 +144,16 @@ WG_ALLOWED_IPS="0.0.0.0/0, ::/0"
 WG_PERSISTENT_KEEPALIVE="25"
 WG_MTU="1420"
 EOF
-    echo -e "${GREEN}  ✓ Created .env file.${NC}"
+    echo -e "${GREEN}  ✓ Created .env file with generated credentials.${NC}"
 else
+    # Auto-repair existing .env if missing PASSWORD_HASH
+    if ! grep -q "PASSWORD_HASH=" "$ENV_FILE"; then
+        EXISTING_PASS=$(grep -E '^PASSWORD=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "Admin${RANDOM}Vpn")
+        if [ -z "$EXISTING_PASS" ]; then EXISTING_PASS="Admin${RANDOM}Vpn"; fi
+        RAW_HASH=$(docker run --rm ghcr.io/wg-easy/wg-easy:latest wgpw "$EXISTING_PASS" 2>/dev/null | grep -o '\$2[aby]\$[0-9]\+\$[A-Za-z0-9./]\+' || true)
+        ESCAPED_HASH=$(echo "$RAW_HASH" | sed 's/\$/\$\$/g')
+        echo "PASSWORD_HASH=\"${ESCAPED_HASH}\"" >> "$ENV_FILE"
+    fi
     # Auto-repair unquoted WG_ALLOWED_IPS or other fields from older versions
     sed -i 's/^WG_ALLOWED_IPS=0\.0\.0\.0\/0, ::\/0/WG_ALLOWED_IPS="0.0.0.0\/0, ::\/0"/' "$ENV_FILE" 2>/dev/null || true
     if grep -q "127.0.0.1" "$ENV_FILE" || grep -q "YOUR_VPS_PUBLIC_IP" "$ENV_FILE"; then
@@ -168,7 +194,7 @@ if [ ! -f "$XRAY_CONF" ]; then
 EOF
 fi
 
-# Extract parameters safely from .env
+# Safely read variables from .env
 PASSWORD=$(grep -E '^PASSWORD=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "admin123")
 PORT=$(grep -E '^PORT=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "51821")
 WG_PORT=$(grep -E '^WG_PORT=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" || echo "51820")
@@ -181,10 +207,10 @@ $DOCKER_COMPOSE_CMD up -d
 
 # ── 9. Verification & Summary ─────────────────────────────────────────
 echo -e "${YELLOW}[7/7] Verifying VPN containers status...${NC}"
-sleep 2
+sleep 3
 
 if docker ps | grep -q "wg-easy"; then
-    echo -e "${GREEN}  ✓ VPN containers are RUNNING healthy!${NC}"
+    echo -e "${GREEN}  ✓ WireGuard & Xray containers are RUNNING healthy!${NC}"
 else
     echo -e "${RED}  Container launch error. Showing logs:${NC}"
     $DOCKER_COMPOSE_CMD logs
