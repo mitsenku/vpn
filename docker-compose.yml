@@ -5,10 +5,13 @@ services:
     container_name: wg-easy
     restart: unless-stopped
     environment:
-      - WG_HOST=${WG_HOST:-YOUR_VPS_PUBLIC_IP}
+      # Password hash is read from .env via Docker Compose interpolation.
+      # The .env file stores the hash with $$ escaping so Docker Compose
+      # passes a single $ to the container.
       - PASSWORD_HASH=${PASSWORD_HASH}
-      - PORT=51821
-      - WG_PORT=51820
+      - WG_HOST=${WG_HOST:-YOUR_VPS_PUBLIC_IP}
+      - PORT=${WEBUI_PORT:-51821}
+      - WG_PORT=${WG_PORT:-51820}
       - WG_DEFAULT_ADDRESS=10.8.0.x
       - WG_DEFAULT_DNS=${WG_DEFAULT_DNS:-1.1.1.1,8.8.8.8}
       - WG_ALLOWED_IPS=0.0.0.0/0, ::/0
@@ -18,14 +21,33 @@ services:
     volumes:
       - ./config:/etc/wireguard
     ports:
-      - "51820:51820/udp"
-      - "51821:51821/tcp"
+      # WireGuard UDP must be public
+      - "${WG_PORT:-51820}:51820/udp"
+      # Web UI bound to localhost only — access via Cloudflare Tunnel
+      # Change to "0.0.0.0:51821:51821/tcp" if you want direct access
+      - "127.0.0.1:${WEBUI_PORT:-51821}:51821/tcp"
     cap_add:
       - NET_ADMIN
       - SYS_MODULE
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
       - net.ipv4.ip_forward=1
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:51821", "||", "exit", "1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "1.0"
 
   # ── 2. Xray VLESS-WebSocket Engine (Cloudflare Stealth Tunnel) ──────
   xray:
@@ -33,6 +55,23 @@ services:
     container_name: xray-stealth
     restart: unless-stopped
     volumes:
-      - ./xray:/etc/xray
+      - ./xray:/etc/xray:ro
     ports:
+      # Xray only listens on localhost — Cloudflare Tunnel connects here
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8080 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"

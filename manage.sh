@@ -43,17 +43,18 @@ cmd_status() {
     $COMPOSE ps
     echo ""
     echo -e "${YELLOW}Active Connected WireGuard Peers:${NC}"
-    if docker exec -it wg-easy wg show 2>/dev/null; then
+    # Use non-interactive mode (-i without -t) for script compatibility
+    if docker exec wg-easy wg show 2>/dev/null; then
         :
     else
-        echo -e "${RED}WireGuard container is not running.${NC}"
+        echo -e "${RED}WireGuard container is not running or wg is not available.${NC}"
     fi
 }
 
 cmd_logs() {
     show_header
     echo -e "${YELLOW}Streaming live logs (Press Ctrl+C to exit)...${NC}"
-    $COMPOSE logs -f
+    $COMPOSE logs -f --tail=100
 }
 
 cmd_restart() {
@@ -90,17 +91,41 @@ cmd_backup() {
     show_header
     BACKUP_DIR="${SCRIPT_DIR}/backups"
     mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
     TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
     BACKUP_FILE="${BACKUP_DIR}/vpn_backup_${TIMESTAMP}.tar.gz"
 
     echo -e "${YELLOW}Backing up configurations and client profiles...${NC}"
-    if [ -d "${SCRIPT_DIR}/config" ] || [ -d "${SCRIPT_DIR}/xray" ]; then
-        tar -czf "$BACKUP_FILE" -C "${SCRIPT_DIR}" config xray .env 2>/dev/null || tar -czf "$BACKUP_FILE" -C "${SCRIPT_DIR}" config .env
-        echo -e "${GREEN}✓ Backup successfully created:${NC}"
+    BACKUP_TARGETS=()
+    [ -d "${SCRIPT_DIR}/config" ] && BACKUP_TARGETS+=(config)
+    [ -d "${SCRIPT_DIR}/xray" ] && BACKUP_TARGETS+=(xray)
+    [ -f "${SCRIPT_DIR}/.env" ] && BACKUP_TARGETS+=(.env)
+
+    if [ ${#BACKUP_TARGETS[@]} -gt 0 ]; then
+        tar -czf "$BACKUP_FILE" -C "${SCRIPT_DIR}" "${BACKUP_TARGETS[@]}"
+        # Set backup to owner-only read (contains private keys and passwords)
+        chmod 600 "$BACKUP_FILE"
+        echo -e "${GREEN}✓ Backup successfully created (owner-only permissions):${NC}"
         echo -e "  File: ${BOLD}${BACKUP_FILE}${NC}"
     else
         echo -e "${RED}Error: No config directories found to backup.${NC}"
     fi
+}
+
+# Helper: generate bcrypt hash from plaintext password
+generate_bcrypt_hash() {
+    local password="$1"
+    local raw_hash
+    raw_hash=$(docker run --rm ghcr.io/wg-easy/wg-easy:latest wgpw "$password" 2>/dev/null \
+        | grep -oE '\$2[aby]\$[0-9]+\$[A-Za-z0-9./]{53}' \
+        | head -n1 || true)
+    echo "$raw_hash"
+}
+
+# Helper: escape $ as $$ for Docker Compose .env interpolation
+escape_hash_for_env() {
+    local raw_hash="$1"
+    printf '%s' "$raw_hash" | sed 's/\$/\$\$/g'
 }
 
 cmd_password() {
@@ -113,24 +138,36 @@ cmd_password() {
         exit 1
     fi
 
-    if [ -f "${SCRIPT_DIR}/.env" ]; then
-        echo -e "Generating bcrypt hash..."
-        RAW_HASH=$(docker run --rm ghcr.io/wg-easy/wg-easy:latest wgpw "$NEW_PASS" 2>/dev/null | grep -o '\$2[aby]\$[0-9]\+\$[A-Za-z0-9./]\+' || true)
-        ESCAPED_HASH=$(echo "$RAW_HASH" | sed 's/\$/\$\$/g')
-        
-        sed -i "s/PASSWORD=.*/PASSWORD=\"${NEW_PASS}\"/" "${SCRIPT_DIR}/.env"
-        if grep -q "PASSWORD_HASH=" "${SCRIPT_DIR}/.env"; then
-            sed -i "s|PASSWORD_HASH=.*|PASSWORD_HASH=\"${ESCAPED_HASH}\"|" "${SCRIPT_DIR}/.env"
-        else
-            echo "PASSWORD_HASH=\"${ESCAPED_HASH}\"" >> "${SCRIPT_DIR}/.env"
-        fi
-        
-        echo -e "${YELLOW}Restarting wg-easy container to apply new password...${NC}"
-        $COMPOSE up -d --force-recreate wg-easy
-        echo -e "${GREEN}✓ Password updated successfully!${NC}"
-    else
-        echo -e "${RED}Error: .env file not found.${NC}"
+    if [ ! -f "${SCRIPT_DIR}/.env" ]; then
+        echo -e "${RED}Error: .env file not found. Run deploy.sh first.${NC}"
+        exit 1
     fi
+
+    echo -e "  Generating bcrypt hash..."
+    RAW_HASH=$(generate_bcrypt_hash "$NEW_PASS")
+    if [ -z "$RAW_HASH" ]; then
+        echo -e "${RED}Failed to generate password hash. Is Docker running?${NC}"
+        exit 1
+    fi
+    ESCAPED_HASH=$(escape_hash_for_env "$RAW_HASH")
+
+    # Update PASSWORD (use | delimiter to avoid issues with special chars)
+    sed -i "s|^PASSWORD=.*|PASSWORD=\"${NEW_PASS}\"|" "${SCRIPT_DIR}/.env"
+
+    # Update or add PASSWORD_HASH
+    if grep -q "^PASSWORD_HASH=" "${SCRIPT_DIR}/.env"; then
+        # Remove old line and append new (avoids sed issues with $ in hash)
+        grep -v "^PASSWORD_HASH=" "${SCRIPT_DIR}/.env" > "${SCRIPT_DIR}/.env.tmp"
+        printf 'PASSWORD_HASH=%s\n' "$ESCAPED_HASH" >> "${SCRIPT_DIR}/.env.tmp"
+        mv "${SCRIPT_DIR}/.env.tmp" "${SCRIPT_DIR}/.env"
+    else
+        printf 'PASSWORD_HASH=%s\n' "$ESCAPED_HASH" >> "${SCRIPT_DIR}/.env"
+    fi
+    chmod 600 "${SCRIPT_DIR}/.env"
+
+    echo -e "${YELLOW}Restarting wg-easy container to apply new password...${NC}"
+    $COMPOSE up -d --force-recreate wg-easy
+    echo -e "${GREEN}✓ Password updated successfully!${NC}"
 }
 
 show_menu() {

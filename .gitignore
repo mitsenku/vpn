@@ -1,7 +1,7 @@
-# WireGuard & Xray private keys / runtime data
+# WireGuard & Xray private keys, runtime data, and secrets
 .env
 config/
-xray/config.json.local
+xray/config.json
 backups/
 
 # Binaries and logs
@@ -12,3 +12,4 @@ cloudflared
 # OS metadata
 .DS_Store
 Thumbs.db
+desktop.ini

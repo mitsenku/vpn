@@ -20,6 +20,7 @@ if "%choice%"=="1" goto upload
 if "%choice%"=="2" goto ssh_connect
 if "%choice%"=="3" goto instructions
 if "%choice%"=="4" goto end
+goto end
 
 :upload
 cls
@@ -38,7 +39,8 @@ if "%vps_ip%"=="" (
 
 echo.
 echo Uploading files via scp...
-scp -r "%~dp0" %vps_user%@%vps_ip%:~/wireguard-vpn
+REM Use quotes around source path to handle spaces in directory names
+scp -r "%~dp0." "%vps_user%@%vps_ip%:~/wireguard-vpn"
 
 if %errorlevel% equ 0 (
     echo.
@@ -67,7 +69,7 @@ if "%vps_ip%"=="" (
     goto end
 )
 echo Connecting to %vps_user%@%vps_ip%...
-ssh %vps_user%@%vps_ip%
+ssh "%vps_user%@%vps_ip%"
 goto end
 
 :instructions
@@ -77,4 +79,5 @@ pause
 goto end
 
 :end
+endlocal
 exit /b
