@@ -1,0 +1,38 @@
+================================================================================
+⚡ WIREGUARD & CLOUDFLARE STEALTH VPN — 1-CLICK DEPLOYMENT ON LINUX VPS
+================================================================================
+
+Step 1: Deploy on VPS (Ubuntu / Debian)
+--------------------------------------------------------------------------------
+1. SSH into your VPS:
+   ssh root@YOUR_VPS_IP
+
+2. Run the deployment script:
+   cd "vpn -vps"
+   chmod +x *.sh
+   sudo bash deploy.sh
+
+
+Step 2: Connecting with 100% Cloudflare Masking (VPS IP Hidden)
+--------------------------------------------------------------------------------
+Want your mobile phone to connect ONLY to Cloudflare on Port 443 HTTPS so your
+carrier/firewall has NO IDEA your VPS exists?
+
+Run:
+   bash stealth-tunnel.sh
+
+Then on your phone:
+• Android: Open "v2rayNG" -> Tap '+' -> Scan the terminal QR code -> Connect!
+• iPhone:  Open "FoXray" or "Streisand" -> Scan the terminal QR code -> Connect!
+
+
+Step 3: Direct WireGuard Connection (Alternative)
+--------------------------------------------------------------------------------
+• Open http://YOUR_VPS_IP:51821 in browser
+• Click "+ New Client" -> Scan QR code with official WireGuard app.
+
+
+Managing Your Server (Interactive Menu)
+--------------------------------------------------------------------------------
+Run:
+   sudo bash manage.sh
